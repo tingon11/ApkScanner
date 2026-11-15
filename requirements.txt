@@ -1,0 +1,10 @@
+# ApkScanner — dipendenze dirette (pip installa da sé quelle indirette, per esempio quelle di androguard).
+# Installazione:  pip install -r requirements.txt
+androguard==4.1.3
+customtkinter==5.2.2
+loguru==0.7.3
+pillow==12.1.1
+PyYAML==6.0.3
+reportlab==4.4.10
+requests==2.32.5
+yara-python==4.5.4

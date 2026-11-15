@@ -1,0 +1,79 @@
+# ---------------------------------------------------------------------------
+# ApkScanner — file da non versionare
+# ---------------------------------------------------------------------------
+
+# --- Configurazione locale e chiavi API (VirusTotal, abuse.ch) ---------------
+# config.json contiene virustotal_api_key e abusech_auth_key: non va mai committato.
+config.json
+*.key
+*.secret
+secrets.*
+
+# --- File scaricati dall'utente a runtime (licenze proprie, mai ridistribuiti)
+# ADB/platform-tools, regole YARA-Forge, indicatori stalkerware, feed abuse.ch.
+/tools/
+
+# --- Dati delle analisi (report dei telefoni, scansioni) ---------------------
+/reports/
+/temp/
+*.download
+
+# --- Cache generate a runtime -----------------------------------------------
+vt_cache.json
+ti_cache.json
+forge_info.json
+info.json
+scan.json
+_iocs.stix.json
+
+# --- Dati aggiunti dall'utente ----------------------------------------------
+trusted_signers.json
+stalkerware_custom.yaml
+
+# --- Artefatti di licenza generati da build.py ------------------------------
+# licenses/ e TERMS.md sono prodotti da scripts/collect_licenses.py e terms.py:
+# i testi di licenza sono proprieta' dei rispettivi autori e non si versionano.
+# I sorgenti LICENSE, NOTICE e THIRD_PARTY_LICENSES.md restano versionati.
+/licenses/
+TERMS.md
+
+# --- Output della build ------------------------------------------------------
+/scan_build/
+/final_dist/
+/build/
+/dist/
+*.spec
+
+# --- Carattere Panchang (licenza ITF, non ridistribuibile) -------------------
+assets/fonts/
+
+# --- Backup interni ----------------------------------------------------------
+_backup_prima_*/
+*.bak
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Ambienti virtuali -------------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+# --- IDE / editor ------------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+*~
+
+# --- Sistema operativo -------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
