@@ -28,8 +28,13 @@ own licenses and are downloaded from their official sources only when you ask.
 
 ## Verify the download
 
-The SHA-256 checksum of the zip is in `ApkScanner-1.0.1-windows-x64.zip.sha256`.
-In PowerShell:
+The SHA-256 checksum of the zip is in `ApkScanner-1.0.1-windows-x64.zip.sha256`:
+
+```
+10cef15ba59f753602f082d20abfe0068f44f2bc9ae39e4590670e0637f34bf5
+```
+
+To check it in PowerShell:
 
 ```powershell
 Get-FileHash .\ApkScanner-1.0.1-windows-x64.zip -Algorithm SHA256
@@ -46,54 +51,3 @@ available in this repository. Use ApkScanner only on phones you own or are
 authorised to analyse.
 
 See `CHANGELOG.md` for the full list of changes.
-
----
-
-# ApkScanner 1.0.1 (italiano)
-
-**Scanner di rischio per APK Android, per Windows 11** · versione correttiva · open source (GNU GPL v3)
-
-## Correzioni
-
-- **I feed di Threat Intel non si bloccano più.** Il download o
-  l'aggiornamento dei feed ThreatFox e URLhaus poteva restare per sempre su
-  "Download in corso…" quando il server di abuse.ch smetteva di inviare dati a
-  metà. Ora una connessione ferma viene chiusa dopo 60 secondi e il download
-  riprende dal punto raggiunto (fino a 4 tentativi, al massimo 15 minuti); se
-  non riesce, l'errore compare nel log e il pulsante torna attivo.
-- La data di ciascun feed viene salvata appena quel feed è completo, così un
-  errore su URLhaus non nasconde più un aggiornamento riuscito di ThreatFox.
-- Una barra di avanzamento sotto il pulsante Download mostra MB scaricati, percentuale e velocità.
-
-## Download e avvio
-
-1. Scarica `ApkScanner-1.0.1-windows-x64.zip` ed estrailo in una cartella.
-2. Avvia `ApkScanner.exe`, scegli la lingua e accetta le condizioni d'uso.
-3. In **Strumenti** premi **Scarica / Aggiorna ADB**. Se vuoi, scarica dalle
-   rispettive pagine le regole YARA-Forge, gli indicatori stalkerware e i feed
-   di threat intelligence.
-4. Attiva il debug USB sul telefono, collegalo e avvia la scansione.
-
-ADB, le regole e i feed non sono inclusi nel pacchetto: hanno licenze proprie e
-si scaricano dalle fonti ufficiali solo quando lo chiedi tu.
-
-## Verifica del download
-
-L'impronta SHA-256 dello zip è nel file `ApkScanner-1.0.1-windows-x64.zip.sha256`.
-In PowerShell:
-
-```powershell
-Get-FileHash .\ApkScanner-1.0.1-windows-x64.zip -Algorithm SHA256
-```
-
-## Requisiti
-
-Windows 10 o 11 a 64 bit. Un telefono Android con il debug USB attivo.
-
-## Licenza
-
-GNU GPL v3 con termini aggiuntivi di attribuzione (sezione 7). Il codice
-sorgente è disponibile in questo repository. Usa ApkScanner solo su telefoni
-tuoi o che sei autorizzato ad analizzare.
-
-L'elenco completo delle modifiche è in `CHANGELOG.md`.
