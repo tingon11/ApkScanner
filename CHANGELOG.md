@@ -4,6 +4,22 @@ All notable changes to ApkScanner are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-23
+
+### Fixed
+
+- Threat Intel: downloading or updating the ThreatFox and URLhaus feeds could
+  hang forever on "Downloading…" when the abuse.ch server stopped sending data
+  mid-transfer. A watchdog now drops a stalled connection after 60 seconds and
+  resumes the download where it stopped (up to 4 attempts, 15 minutes at most),
+  then reports an error in the log instead of hanging.
+- Threat Intel: the date of each feed is saved as soon as that feed finishes,
+  so a failure on URLhaus no longer hides a successful ThreatFox update.
+
+### Changed
+
+- Threat Intel: a progress bar under the Download button shows the feed being downloaded, MB done out of the total, percentage and speed; progress is also written to the log every 5 MB.
+
 ## [1.0.0] - 2026-11-15
 
 First public release, open source under the GNU GPL v3 with additional

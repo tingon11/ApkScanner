@@ -22,6 +22,8 @@ import csv
 import json
 import os
 import re
+import socket
+import threading
 import time
 import zipfile
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -194,26 +196,150 @@ class FeedError(RuntimeError):
     pass
 
 
-def _download_first(urls: List[str], target: str, log: Callable[[str], None]) -> str:
+# Limiti del download dei feed. Un timeout del socket da solo non basta: se il server
+# manda pochi byte ogni tanto (o la connessione resta "mezza aperta") la lettura non
+# scade mai e il pulsante resta su "Download in corso...". Un watchdog chiude la
+# connessione quando non arrivano dati per STALL_SECONDS o si supera MAX_SECONDS;
+# poi si riprende dal punto raggiunto (HTTP Range) fino a MAX_ATTEMPTS volte.
+DL_CONNECT_TIMEOUT = 20
+DL_READ_TIMEOUT = 60
+DL_STALL_SECONDS = 60
+DL_MAX_SECONDS = 15 * 60
+DL_MAX_ATTEMPTS = 4
+DL_PROGRESS_STEP = 5 * 1024 * 1024
+
+
+def _abort_response(r: requests.Response) -> None:
+    """Interrompe una lettura bloccata chiudendo il socket da un altro thread."""
+    try:
+        conn = getattr(r.raw, "_connection", None)
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
+            sock.shutdown(socket.SHUT_RDWR)
+    except Exception:
+        pass
+    try:
+        r.close()
+    except Exception:
+        pass
+
+
+def _fetch(url: str, shown: str, target: str, log: Callable[[str], None],
+           progress: Optional[Callable[[int, int], None]] = None) -> Optional[int]:
+    """Scarica url in target, con watchdog e ripresa. None = HTTP diverso da 200 (prova
+    l'URL successivo); solleva FeedError per chiave rifiutata o download non riuscito."""
+    headers = {"User-Agent": USER_AGENT}
+    done = 0
+    started = time.monotonic()
+    last_err = ""
+    for attempt in range(1, DL_MAX_ATTEMPTS + 1):
+        h = dict(headers)
+        if done:
+            h["Range"] = f"bytes={done}-"
+        try:
+            r = requests.get(url, headers=h, timeout=(DL_CONNECT_TIMEOUT, DL_READ_TIMEOUT), stream=True)
+        except Exception as exc:
+            last_err = str(exc)
+            log(f"{shown}: connection failed ({exc}), attempt {attempt}/{DL_MAX_ATTEMPTS}")
+            time.sleep(min(5 * attempt, 15))
+            continue
+        if r.status_code in (401, 403):
+            r.close()
+            raise FeedError("abuse.ch refused the Auth-Key (401/403): check it in the Threat Intel page "
+                            f"or get a free one at {AUTH_PORTAL}")
+        if done and r.status_code == 200:
+            done = 0  # il server ignora Range: si riparte da capo
+        elif done and r.status_code != 206:
+            last_err = f"HTTP {r.status_code} on resume"
+            r.close()
+            done = 0
+            continue
+        elif not done and r.status_code != 200:
+            r.close()
+            if attempt == 1:
+                return None
+            last_err = f"HTTP {r.status_code}"
+            continue
+
+        state = {"last": time.monotonic(), "why": ""}
+        stop = threading.Event()
+
+        def watchdog() -> None:
+            while not stop.wait(2):
+                now = time.monotonic()
+                if now - state["last"] > DL_STALL_SECONDS:
+                    state["why"] = f"no data for {DL_STALL_SECONDS}s"
+                elif now - started > DL_MAX_SECONDS:
+                    state["why"] = f"took longer than {DL_MAX_SECONDS // 60} min"
+                else:
+                    continue
+                _abort_response(r)
+                return
+
+        threading.Thread(target=watchdog, daemon=True).start()
+        total = 0
+        try:
+            total = int(r.headers.get("Content-Length") or 0)
+            if total and r.status_code == 206:
+                total += done
+        except ValueError:
+            total = 0
+        last_tick = 0.0
+        next_report = (done // DL_PROGRESS_STEP + 1) * DL_PROGRESS_STEP
+        try:
+            with open(target, "ab" if done else "wb") as f:
+                for chunk in r.iter_content(1 << 16):
+                    if not chunk:
+                        continue
+                    f.write(chunk)
+                    done += len(chunk)
+                    state["last"] = time.monotonic()
+                    if progress and state["last"] - last_tick >= 0.25:
+                        last_tick = state["last"]
+                        progress(done, total)
+                    if done >= next_report:
+                        log(f"{shown}: {done // (1024 * 1024)} MB downloaded...")
+                        next_report += DL_PROGRESS_STEP
+            expected = r.headers.get("Content-Length")
+            if state["why"]:
+                raise IOError(state["why"])
+            if expected and r.status_code == 200 and done < int(expected):
+                raise IOError(f"incomplete ({done} of {expected} bytes)")
+            if progress:
+                progress(done, total or done)
+            return done
+        except Exception as exc:
+            last_err = state["why"] or str(exc)
+            if state["why"] and "longer" in state["why"]:
+                break
+            log(f"{shown}: download interrupted at {done // 1024} KB ({last_err}), "
+                f"resuming (attempt {attempt + 1}/{DL_MAX_ATTEMPTS})" if attempt < DL_MAX_ATTEMPTS
+                else f"{shown}: download interrupted at {done // 1024} KB ({last_err})")
+        finally:
+            stop.set()
+            try:
+                r.close()
+            except Exception:
+                pass
+    try:
+        os.remove(target)
+    except OSError:
+        pass
+    raise FeedError(f"{shown}: download failed ({last_err})")
+
+
+def _download_first(urls: List[str], target: str, log: Callable[[str], None],
+                    progress: Optional[Callable[[int, int], None]] = None) -> str:
     """Scarica il primo URL che risponde 200; distingue chiave mancante/non valida."""
     last = ""
     for url in urls:
         shown = re.sub(r"/exports/[^/]+/", "/exports/<key>/", url)
-        try:
-            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=180, stream=True)
-        except Exception as exc:
-            last = f"{shown}: {exc}"
+        log(f"Downloading {shown}...")
+        size = _fetch(url, shown, target, log, progress)
+        if size is None:
+            last = f"{shown}: not available"
             continue
-        if r.status_code in (401, 403):
-            raise FeedError("abuse.ch refused the Auth-Key (401/403): check it in the Threat Intel page "
-                            f"or get a free one at {AUTH_PORTAL}")
-        if r.status_code != 200:
-            last = f"{shown}: HTTP {r.status_code}"
-            continue
-        with open(target, "wb") as f:
-            for chunk in r.iter_content(1 << 16):
-                f.write(chunk)
-        log(f"Downloaded {shown} ({os.path.getsize(target) // 1024} KB)")
+        log(f"Downloaded {shown} ({size // 1024} KB)")
         return os.path.basename(url)
     raise FeedError(f"no export available ({last})")
 
@@ -300,9 +426,18 @@ def parse_urlhaus(text: str) -> List[Dict[str, Any]]:
     return out
 
 
+def _save_info(folder: str, info: Dict[str, Any]) -> None:
+    with open(os.path.join(folder, "info.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f, indent=2)
+
+
 def download_feeds(app_dir: str, auth_key: str, log: Optional[Callable[[str], None]] = None,
-                   which: Iterable[str] = ("threatfox", "urlhaus")) -> Dict[str, Any]:
-    """Scarica i feed scelti in tools/threat-intel/ e aggiorna info.json."""
+                   which: Iterable[str] = ("threatfox", "urlhaus"),
+                   progress: Optional[Callable[[str, int, int, int, int], None]] = None) -> Dict[str, Any]:
+    """Scarica i feed scelti in tools/threat-intel/ e aggiorna info.json.
+
+    progress(feed, scaricati, totale, indice, quanti): chiamata dal thread del download
+    (totale = 0 se il server non indica la dimensione)."""
     say = log or print
     key = (auth_key or "").strip()
     if not key:
@@ -310,29 +445,32 @@ def download_feeds(app_dir: str, auth_key: str, log: Optional[Callable[[str], No
     folder = ti_dir(app_dir)
     os.makedirs(folder, exist_ok=True)
     info = feed_info(app_dir)
-    for name in which:
+    which = list(which)
+    for idx, name in enumerate(which, 1):
+        label = {"threatfox": "ThreatFox", "urlhaus": "URLhaus"}.get(name, name)
+        cb = (lambda d, t, lb=label, i=idx: progress(lb, d, t, i, len(which))) if progress else None
         if name == "threatfox":
             tmp = os.path.join(folder, "threatfox.download")
-            used = _download_first([TF_EXPORT_URL.format(key=key, name=n) for n in TF_EXPORTS], tmp, say)
+            used = _download_first([TF_EXPORT_URL.format(key=key, name=n) for n in TF_EXPORTS], tmp, say, cb)
             records = parse_threatfox(_read_text(tmp))
             if not records:
                 raise FeedError("ThreatFox export: no IOC parsed (format changed?)")
             os.replace(tmp, os.path.join(folder, "threatfox.data"))
             info["threatfox"] = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "file": used,
                                  "iocs": len(records)}
+            _save_info(folder, info)
             say(f"ThreatFox: {len(records)} IOCs")
         elif name == "urlhaus":
             tmp = os.path.join(folder, "urlhaus.download")
-            used = _download_first([UH_EXPORT_URL.format(key=key, name=n) for n in UH_EXPORTS], tmp, say)
+            used = _download_first([UH_EXPORT_URL.format(key=key, name=n) for n in UH_EXPORTS], tmp, say, cb)
             records = parse_urlhaus(_read_text(tmp))
             if not records:
                 raise FeedError("URLhaus export: no URL parsed (format changed?)")
             os.replace(tmp, os.path.join(folder, "urlhaus.data"))
             info["urlhaus"] = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "file": used,
                                "urls": len(records), "hosts": len({r['host'] for r in records})}
+            _save_info(folder, info)
             say(f"URLhaus: {len(records)} URLs")
-    with open(os.path.join(folder, "info.json"), "w", encoding="utf-8") as f:
-        json.dump(info, f, indent=2)
     return info
 
 

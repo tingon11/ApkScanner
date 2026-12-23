@@ -107,7 +107,7 @@ import requests  # type: ignore
 
 # --- app identity (ApkScanner) ---
 APP_NAME = "ApkScanner"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 AUTHOR = "Andrea Cumini"
 AUTHOR_EMAIL = "andrea@osintinfo.net"
 AUTHOR_URL = "www.osintinfo.net"
@@ -3190,17 +3190,30 @@ class App(ctk.CTk):
         self.ti_date_label.pack(anchor="w")
         self.ti_download_btn = ui.button(b, "Download / Update feeds", self.on_download_ti_feeds, width=200)
         self.ti_download_btn.grid(row=1, column=1, sticky="e", pady=(10, 0))
+        # avanzamento del download (visibile solo mentre scarica)
+        self.ti_prog_row = ctk.CTkFrame(b, fg_color="transparent")
+        self.ti_prog_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.ti_prog_row.grid_columnconfigure(0, weight=1)
+        self.ti_pbar = ctk.CTkProgressBar(self.ti_prog_row)
+        self.ti_pbar.set(0.0)
+        self.ti_pbar.grid(row=0, column=0, sticky="ew")
+        self.ti_prog_label = ctk.CTkLabel(self.ti_prog_row, text="", anchor="e", width=260,
+                                          font=self.fonts.small, text_color=ui.TEXT_DIM)
+        self.ti_prog_label.grid(row=0, column=1, sticky="e", padx=(12, 0))
+        self.ti_prog_row.grid_remove()
+        self._ti_prog_indet = False
+        self._ti_prog_speed = (0.0, 0, "")
         ctk.CTkCheckBox(b, text="Online lookups: APK hashes on MalwareBazaar and unusual domains on "
                                 "ThreatFox/URLhaus (needs the key; sends those values to abuse.ch)",
                         variable=self.ti_online_var, command=self.save_ti_prefs,
-                        font=self.fonts.body).grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
+                        font=self.fonts.body).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
         ui.note(b, "The feeds (malware command servers, malware-distribution hosts, malware hashes) are "
                    "downloaded to tools/threat-intel/ and matched locally: the domains your apps contact "
                    "never leave this PC unless online lookups are enabled. On file-sharing sites "
                    "(Google Drive, GitHub, Dropbox, Discord…) only the exact malicious link counts, never "
                    "the whole site. Free for non-commercial use "
                    "under abuse.ch fair-use terms.", self.fonts, wraplength=900).grid(
-            row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+            row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         # --- RDAP
         rd = ui.Card(page, "Domain age (RDAP)", self.fonts)
@@ -3728,19 +3741,66 @@ class App(ctk.CTk):
             return
         self.save_ti_prefs()
         self.ti_download_btn.configure(state="disabled", text="Downloading…")
+        self._ti_progress_show()
 
         def work():
             try:
-                threat_intel.download_feeds(script_dir(), key,
-                                            log=lambda m: self.after(0, lambda mm=m: self.log(mm)))
+                threat_intel.download_feeds(
+                    script_dir(), key,
+                    log=lambda m: self.after(0, lambda mm=m: self.log(mm)),
+                    progress=lambda *a: self.after(0, lambda aa=a: self._ti_progress_update(*aa)))
             except Exception as e:
                 self.after(0, lambda err=e: self.log(f"Threat-intel feeds: {err}"))
             finally:
+                self.after(0, self._ti_progress_hide)
                 self.after(0, self._refresh_ti_status)
                 self.after(0, lambda: self.ti_download_btn.configure(state="normal",
                                                                      text="Download / Update feeds"))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _ti_progress_show(self):
+        self._ti_prog_speed = (time.monotonic(), 0, "")
+        self.ti_pbar.configure(mode="indeterminate")
+        self.ti_pbar.start()
+        self._ti_prog_indet = True
+        self.ti_prog_label.configure(text="…")
+        self.ti_prog_row.grid()
+
+    def _ti_progress_hide(self):
+        try:
+            self.ti_pbar.stop()
+        except Exception:
+            pass
+        self._ti_prog_indet = False
+        self.ti_prog_row.grid_remove()
+
+    def _ti_progress_update(self, feed, done, total, idx, count):
+        """Barra + "ThreatFox (1/2)  3.2 / 7.0 MB · 450 KB/s"; indeterminata se manca la dimensione."""
+        now = time.monotonic()
+        t0, d0, f0 = self._ti_prog_speed
+        if f0 != feed or done < d0:
+            self._ti_prog_speed = (now, done, feed)
+            speed = ""
+        else:
+            el = now - t0
+            speed = f"  ·  {(done - d0) / el / 1024:.0f} KB/s" if el > 0.5 else ""
+        mb = done / 1048576
+        if total > 0:
+            if self._ti_prog_indet:
+                self.ti_pbar.stop()
+                self.ti_pbar.configure(mode="determinate")
+                self._ti_prog_indet = False
+            self.ti_pbar.set(max(0.0, min(1.0, done / total)))
+            size = f"{mb:.1f} / {total / 1048576:.1f} MB  ({done * 100 // total}%)"
+        else:
+            if not self._ti_prog_indet:
+                self.ti_pbar.configure(mode="indeterminate")
+                self.ti_pbar.start()
+                self._ti_prog_indet = True
+            size = f"{mb:.1f} MB"
+        step = f" ({idx}/{count})" if count > 1 else ""
+        self.ti_prog_label.configure(text=f"{feed}{step}  {size}{speed}")
 
     def on_clear_vt_cache(self):
         try:
